@@ -1,0 +1,12 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // MINORUPI Security Policy:
+    // All Firestore access happens exclusively through our PHP backend
+    // using the Firebase Service Account REST API.
+    // Direct browser/client reads and writes are completely denied.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
