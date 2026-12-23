@@ -1,0 +1,6 @@
+{
+  "name": "MINORUPI Landing Page",
+  "description": "Single-file PHP landing page for MINORUPI UPI payment gateway and digital storefront.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
