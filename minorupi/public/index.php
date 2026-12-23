@@ -240,7 +240,10 @@ $config = [
         ],
     ],
 
-    // Placeholder stats — replace with real numbers before going live!
+    // Set to true ONLY after replacing 'stats' below with real verified numbers
+    'show_stats' => false,
+
+    // Placeholder stats — hidden while show_stats is false
     'stats' => [
         [
             'prefix' => '₹',
@@ -3316,7 +3319,8 @@ h1, h2, h3, h4 {
     </div>
   </section>
 
-  <!-- 10. Stats Band (Blue with dotted circles) -->
+  <!-- 10. Stats Band (Hidden until $config['show_stats'] is true with real numbers) -->
+  <?php if (!empty($config['show_stats']) && !empty($config['stats'])): ?>
   <section class="stats-band" id="stats" aria-label="Platform highlights">
     <div class="container">
       <div class="stats-grid">
@@ -3335,9 +3339,9 @@ h1, h2, h3, h4 {
           </div>
         <?php endforeach; ?>
       </div>
-      <p class="stats-note">*Placeholder sample figures defined in <code>$config['stats']</code> — update with verified live metrics before launch.</p>
     </div>
   </section>
+  <?php endif; ?>
 
   <!-- 11. Referral Section (Navy) -->
   <section class="sec-navy is-dark" id="referral">

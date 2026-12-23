@@ -46,30 +46,32 @@ $pending = MinorUpiFirebase::query('orders', [
     ['field' => 'expires_at', 'dir' => 'ASCENDING'],
 ], 100);
 
-$merchantIds = [];
-$expiredCount = 0;
+$nowUtc = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+$merchantNeedsForce = [];
 foreach ($pending as $ord) {
-    $after = MinorUpiOrders::expireIfOverdue($ord);
-    if (($after['status'] ?? '') === 'expired') {
-        $expiredCount++;
+    $uid = (string)($ord['user_id'] ?? '');
+    if ($uid === '') {
         continue;
     }
-    $uid = (string)($ord['user_id'] ?? '');
-    if ($uid !== '') {
-        $merchantIds[$uid] = true;
-    }
+    $graceDt = MinorUpiOrders::graceExpiresAt($ord);
+    $overduePastGrace = ($graceDt !== null && $nowUtc > $graceDt);
+    $merchantNeedsForce[$uid] = ($merchantNeedsForce[$uid] ?? false) || $overduePastGrace;
 }
 
 $results = [];
 $totalMatched = 0;
+$totalExpired = 0;
 // Process up to 15 merchants per cron tick to remain well within Vercel 30s execution cap
-foreach (array_slice(array_keys($merchantIds), 0, 15) as $uid) {
-    $res = MinorUpiVerify::verifyMerchantOrders($uid, false);
+foreach (array_slice(array_keys($merchantNeedsForce), 0, 15) as $uid) {
+    $forceFinal = (bool)$merchantNeedsForce[$uid];
+    $res = MinorUpiVerify::verifyMerchantOrders($uid, $forceFinal);
     $totalMatched += (int)($res['matched'] ?? 0);
+    $totalExpired += (int)($res['expired'] ?? 0);
     $results[] = [
         'merchant_hash' => substr(hash('sha256', $uid), 0, 10),
         'ok'            => (bool)($res['ok'] ?? false),
         'matched'       => (int)($res['matched'] ?? 0),
+        'expired'       => (int)($res['expired'] ?? 0),
         'checked'       => (int)($res['checked'] ?? 0),
         'skipped'       => (bool)($res['skipped'] ?? false),
     ];
@@ -77,7 +79,7 @@ foreach (array_slice(array_keys($merchantIds), 0, 15) as $uid) {
 
 mu_json_response([
     'success'            => true,
-    'expired_orders'     => $expiredCount,
+    'expired_orders'     => $totalExpired,
     'merchants_checked'  => count($results),
     'orders_matched'     => $totalMatched,
     'details'            => $results,

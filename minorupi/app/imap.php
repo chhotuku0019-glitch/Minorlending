@@ -92,23 +92,27 @@ final class MinorUpiImapClient
 
     /**
      * Opens a mailbox read-only via EXAMINE (never marks emails as read).
-     * Returns ['ok' => bool, 'exists' => int, 'uidnext' => ?int].
+     * Returns ['ok' => bool, 'exists' => int, 'uidnext' => ?int, 'uidvalidity' => ?int].
      */
     public function examine(string $mailbox): array
     {
         $res = $this->command('EXAMINE ' . self::quoteString($mailbox));
         if (!$res['ok']) {
-            return ['ok' => false, 'exists' => 0, 'uidnext' => null];
+            return ['ok' => false, 'exists' => 0, 'uidnext' => null, 'uidvalidity' => null];
         }
         $exists = 0;
         $uidNext = null;
+        $uidValidity = null;
         if (preg_match('/^\*\s+(\d+)\s+EXISTS/mi', $res['untagged'], $m)) {
             $exists = (int)$m[1];
         }
         if (preg_match('/UIDNEXT\s+(\d+)/i', $res['untagged'], $m2)) {
             $uidNext = (int)$m2[1];
         }
-        return ['ok' => true, 'exists' => $exists, 'uidnext' => $uidNext];
+        if (preg_match('/UIDVALIDITY\s+(\d+)/i', $res['untagged'], $m3)) {
+            $uidValidity = (int)$m3[1];
+        }
+        return ['ok' => true, 'exists' => $exists, 'uidnext' => $uidNext, 'uidvalidity' => $uidValidity];
     }
 
     /**

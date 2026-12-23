@@ -8,7 +8,11 @@ declare(strict_types=1);
  */
 
 require_once __DIR__ . '/../../app/bootstrap.php';
+require_once __DIR__ . '/../../app/imap.php';
+require_once __DIR__ . '/../../app/parser.php';
+require_once __DIR__ . '/../../app/webhook.php';
 require_once __DIR__ . '/../../app/orders.php';
+require_once __DIR__ . '/../../app/verify.php';
 require_once __DIR__ . '/../../app/api_auth.php';
 
 mu_send_security_headers(true);
@@ -38,7 +42,7 @@ try {
         ], 404);
     }
 
-    $orderDoc = MinorUpiOrders::expireIfOverdue($orderDoc);
+    $orderDoc = MinorUpiOrders::finalizeIfOverdue($orderDoc);
     mu_json_response([
         'success' => true,
         'order'   => MinorUpiOrders::toApiPayload($orderDoc),

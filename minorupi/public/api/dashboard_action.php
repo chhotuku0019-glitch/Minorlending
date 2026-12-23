@@ -77,6 +77,12 @@ try {
                 'upi_id' => $upiId,
                 'gmail'  => $gmail,
             ];
+            if ($gmail !== strtolower(trim((string)($userDoc['gmail'] ?? '')))) {
+                $updates['imap_last_uid_inbox'] = 0;
+                $updates['imap_uidvalidity_inbox'] = 0;
+                $updates['imap_last_uid_allmail'] = 0;
+                $updates['imap_uidvalidity_allmail'] = 0;
+            }
             if ($appPass !== '') {
                 $cleanPass = preg_replace('/\s+/', '', $appPass) ?? '';
                 if (strlen($cleanPass) < 12 || strlen($cleanPass) > 32) {
@@ -124,11 +130,24 @@ try {
 
         case 'disconnect_gmail': {
             MinorUpiFirebase::patchDoc('users/' . $uid, [
-                'gmail'            => '',
-                'enc_app_password' => '',
-                'imap_status'      => 'disconnected',
-                'imap_last_error'  => '',
-            ], ['gmail', 'enc_app_password', 'imap_status', 'imap_last_error']);
+                'gmail'                    => '',
+                'enc_app_password'         => '',
+                'imap_status'              => 'disconnected',
+                'imap_last_error'          => '',
+                'imap_last_uid_inbox'      => 0,
+                'imap_uidvalidity_inbox'   => 0,
+                'imap_last_uid_allmail'    => 0,
+                'imap_uidvalidity_allmail' => 0,
+            ], [
+                'gmail',
+                'enc_app_password',
+                'imap_status',
+                'imap_last_error',
+                'imap_last_uid_inbox',
+                'imap_uidvalidity_inbox',
+                'imap_last_uid_allmail',
+                'imap_uidvalidity_allmail',
+            ]);
             mu_json_response(['success' => true, 'message' => 'Gmail connection removed and encrypted password deleted.']);
         }
 
@@ -153,15 +172,15 @@ try {
             if ($orderId === '' || !preg_match('/^[A-Za-z0-9._\-]{3,64}$/', $orderId)) {
                 throw new RuntimeException('Invalid order ID.');
             }
-            $orderDoc = MinorUpiFirebase::getDoc('orders/' . $orderId);
-            if ($orderDoc === null || (string)($orderDoc['user_id'] ?? '') !== $uid) {
-                mu_json_response(['success' => false, 'error' => ['code' => 'NOT_FOUND', 'message' => 'Order not found.']], 404);
+            try {
+                MinorUpiOrders::cancelOrderAtomic($orderId, $uid);
+            } catch (RuntimeException $e) {
+                if ($e->getMessage() === 'NOT_FOUND') {
+                    mu_json_response(['success' => false, 'error' => ['code' => 'NOT_FOUND', 'message' => 'Order not found.']], 404);
+                }
+                throw $e;
             }
-            if (($orderDoc['status'] ?? '') !== 'pending') {
-                throw new RuntimeException('Only pending orders can be cancelled.');
-            }
-            MinorUpiFirebase::patchDoc('orders/' . $orderId, ['status' => 'cancelled'], ['status']);
-            mu_json_response(['success' => true, 'message' => 'Order cancelled.']);
+            mu_json_response(['success' => true, 'message' => 'Order cancelled and amount lock released.']);
         }
 
         case 'verify_now': {

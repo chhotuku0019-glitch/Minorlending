@@ -423,6 +423,15 @@ final class MinorUpiFirebase
         return $w;
     }
 
+    public static function buildWriteDelete(string $path, ?array $precondition = null): array
+    {
+        $w = ['delete' => self::fullDocName($path)];
+        if ($precondition !== null) {
+            $w['currentDocument'] = $precondition;
+        }
+        return $w;
+    }
+
     // -------------------------------------------------------------------------
     // Value Encoding / Decoding
     // -------------------------------------------------------------------------

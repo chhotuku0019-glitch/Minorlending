@@ -9,7 +9,11 @@ declare(strict_types=1);
  */
 
 require_once __DIR__ . '/../app/bootstrap.php';
+require_once __DIR__ . '/../app/imap.php';
+require_once __DIR__ . '/../app/parser.php';
+require_once __DIR__ . '/../app/webhook.php';
 require_once __DIR__ . '/../app/orders.php';
+require_once __DIR__ . '/../app/verify.php';
 
 mu_send_security_headers(true);
 
@@ -19,7 +23,7 @@ if ($orderId !== '' && preg_match('/^[A-Za-z0-9._\-]{3,64}$/', $orderId)) {
     try {
         $orderDoc = MinorUpiFirebase::getDoc('orders/' . $orderId);
         if ($orderDoc !== null) {
-            $orderDoc = MinorUpiOrders::expireIfOverdue($orderDoc);
+            $orderDoc = MinorUpiOrders::finalizeIfOverdue($orderDoc);
         }
     } catch (Throwable) {
         $orderDoc = null;
@@ -229,6 +233,8 @@ $upiUri = MinorUpiOrders::buildUpiUri($orderDoc);
     const elRedirSec = document.getElementById('redirSec');
 
     const expiresMs = Date.parse(order.expires_at);
+    const graceMs = Date.parse(order.grace_expires_at || '') || (expiresMs + 60000);
+    const pollText = document.getElementById('pollText');
     let stopped = order.status !== 'pending';
 
     function startRedirect(url) {
@@ -255,15 +261,19 @@ $upiUri = MinorUpiOrders::buildUpiUri($orderDoc);
         if (elTimer) elTimer.textContent = order.status === 'paid' ? 'PAID' : '00:00';
         return;
       }
-      const left = Math.max(0, Math.floor((expiresMs - Date.now()) / 1000));
+      const now = Date.now();
+      const left = Math.max(0, Math.floor((expiresMs - now) / 1000));
       const m = String(Math.floor(left / 60)).padStart(2, '0');
       const s = String(left % 60).padStart(2, '0');
-      if (elTimer) elTimer.textContent = m + ':' + s;
-      if (left <= 0) {
-        stopped = true;
-        elPending.hidden = true;
-        elClosed.hidden = false;
-        if (elClosedTitle) elClosedTitle.textContent = 'Payment link expired';
+      if (now <= expiresMs) {
+        if (elTimer) elTimer.textContent = m + ':' + s;
+      } else if (now <= graceMs) {
+        // Inside 60s grace window — keep polling so late alerts still match
+        if (elTimer) elTimer.textContent = 'VERIFY';
+        if (pollText) pollText.textContent = 'Window ended — running final payment verification...';
+      } else {
+        if (elTimer) elTimer.textContent = 'CHECK';
+        if (pollText) pollText.textContent = 'Completing final verification check...';
       }
     }
 

@@ -43,7 +43,7 @@ try {
         ], 404);
     }
 
-    $orderDoc = MinorUpiOrders::expireIfOverdue($orderDoc);
+    $orderDoc = MinorUpiOrders::finalizeIfOverdue($orderDoc);
     $check = null;
     if (($orderDoc['status'] ?? '') === 'pending') {
         $check = MinorUpiVerify::verifyMerchantOrders((string)$merchant['uid'], false);

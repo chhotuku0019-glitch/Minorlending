@@ -31,22 +31,21 @@ try {
         ], 400);
     }
 
-    $orderDoc = MinorUpiFirebase::getDoc('orders/' . $orderId);
-    if ($orderDoc === null || (string)($orderDoc['user_id'] ?? '') !== (string)$merchant['uid']) {
+    try {
+        $updated = MinorUpiOrders::cancelOrderAtomic($orderId, (string)$merchant['uid']);
+    } catch (RuntimeException $e) {
+        if ($e->getMessage() === 'NOT_FOUND') {
+            mu_json_response([
+                'success' => false,
+                'error'   => ['code' => 'NOT_FOUND', 'message' => 'Order not found.'],
+            ], 404);
+        }
         mu_json_response([
             'success' => false,
-            'error'   => ['code' => 'NOT_FOUND', 'message' => 'Order not found.'],
-        ], 404);
-    }
-
-    if (($orderDoc['status'] ?? '') !== 'pending') {
-        mu_json_response([
-            'success' => false,
-            'error'   => ['code' => 'INVALID_STATE', 'message' => 'Only pending orders can be cancelled.'],
+            'error'   => ['code' => 'INVALID_STATE', 'message' => $e->getMessage()],
         ], 409);
     }
 
-    $updated = MinorUpiFirebase::patchDoc('orders/' . $orderId, ['status' => 'cancelled'], ['status']);
     mu_json_response([
         'success' => true,
         'order'   => MinorUpiOrders::toApiPayload($updated),

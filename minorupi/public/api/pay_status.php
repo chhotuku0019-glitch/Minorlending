@@ -41,15 +41,21 @@ try {
         ], 404);
     }
 
-    $orderDoc = MinorUpiOrders::expireIfOverdue($orderDoc);
+    $nowUtc = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+    $graceDt = MinorUpiOrders::graceExpiresAt($orderDoc);
 
-    // If still pending, trigger a cooldown-gated check for the owning merchant only
     if (($orderDoc['status'] ?? '') === 'pending' && !empty($orderDoc['user_id'])) {
-        $check = MinorUpiVerify::verifyMerchantOrders((string)$orderDoc['user_id'], false);
-        if (!empty($check['matched'])) {
-            $fresh = MinorUpiFirebase::getDoc('orders/' . $orderId);
-            if ($fresh !== null) {
-                $orderDoc = $fresh;
+        if ($graceDt !== null && $nowUtc > $graceDt) {
+            // Past 60s grace: run one final Gmail verification check before expiring
+            $orderDoc = MinorUpiOrders::finalizeIfOverdue($orderDoc);
+        } else {
+            // Inside active or 60s grace window: cooldown-gated check for the owning merchant
+            $check = MinorUpiVerify::verifyMerchantOrders((string)$orderDoc['user_id'], false);
+            if (!empty($check['matched'])) {
+                $fresh = MinorUpiFirebase::getDoc('orders/' . $orderId);
+                if ($fresh !== null) {
+                    $orderDoc = $fresh;
+                }
             }
         }
     }

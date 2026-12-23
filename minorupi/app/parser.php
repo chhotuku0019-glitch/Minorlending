@@ -103,6 +103,57 @@ final class MinorUpiParser
     }
 
     /**
+     * Extracts all normalized lowercase email addresses from a header such as To.
+     */
+    public static function extractEmailAddresses(string $headerValue): array
+    {
+        $found = [];
+        if (preg_match_all('/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/', $headerValue, $matches)) {
+            foreach ($matches[0] as $raw) {
+                $addr = strtolower(trim($raw));
+                if (filter_var($addr, FILTER_VALIDATE_EMAIL) !== false) {
+                    $found[$addr] = $addr;
+                }
+            }
+        }
+        return array_values($found);
+    }
+
+    /**
+     * Requires the email To header to contain the merchant's exact connected Gmail address.
+     * Prevents forwarded, BCC'd, or aliased mailbox emails from being credited.
+     */
+    public static function verifyRecipientAddress(array $headers, string $expectedGmail): array
+    {
+        $expected = strtolower(trim($expectedGmail));
+        if ($expected === '' || filter_var($expected, FILTER_VALIDATE_EMAIL) === false) {
+            return ['ok' => false, 'reason' => 'merchant connected Gmail is missing or invalid', 'to_addresses' => []];
+        }
+
+        $toAddresses = [];
+        foreach ($headers as $h) {
+            if ($h['name'] !== 'to') {
+                continue;
+            }
+            foreach (self::extractEmailAddresses((string)$h['value']) as $addr) {
+                $toAddresses[$addr] = $addr;
+            }
+        }
+        $list = array_values($toAddresses);
+        if ($list === []) {
+            return ['ok' => false, 'reason' => 'missing or invalid To header', 'to_addresses' => []];
+        }
+        if (!in_array($expected, $list, true)) {
+            return [
+                'ok'           => false,
+                'reason'       => 'To address does not match connected Gmail (' . implode(', ', $list) . ')',
+                'to_addresses' => $list,
+            ];
+        }
+        return ['ok' => true, 'reason' => 'verified recipient (' . $expected . ')', 'to_addresses' => $list];
+    }
+
+    /**
      * Validates strict sender identity & Gmail DKIM/DMARC authentication.
      * Returns ['ok' => bool, 'reason' => string, 'from_email' => string, 'from_domain' => string, 'auth_header' => string].
      */
@@ -249,20 +300,21 @@ final class MinorUpiParser
     }
 
     /**
-     * Parses a verified FamApp credit notification into exact integer paise + UTR.
+     * Parses a verified FamApp credit notification into exact integer paise + real UTR / Transaction ID.
+     * Rejects credits with no UTR and no Transaction ID (never synthesizes fake IDs).
      */
-    public static function parseFamAppCredit(string $bodyText): ?array
+    public static function parseFamAppCreditDetailed(string $bodyText): array
     {
         $normalized = str_replace("\r", '', $bodyText);
         if (!preg_match('/successfully\s+received/i', $normalized)) {
-            return null;
+            return ['ok' => false, 'reason' => 'not a credit alert', 'credit' => null];
         }
         if (!preg_match('/(?:successfully\s+received|received)[\s\n]*(?:₹|Rs\.?|INR)?\s*([0-9,]+(?:\.[0-9]{1,2})?)/i', $normalized, $am)) {
-            return null;
+            return ['ok' => false, 'reason' => 'amount not found', 'credit' => null];
         }
         $amountPaise = mu_amount_to_paise($am[1]);
         if ($amountPaise === null || $amountPaise <= 0) {
-            return null;
+            return ['ok' => false, 'reason' => 'invalid amount', 'credit' => null];
         }
 
         $senderName = 'UPI Customer';
@@ -271,7 +323,7 @@ final class MinorUpiParser
         }
 
         $txnId = null;
-        if (preg_match('/Transaction ID\s*:\s*([A-Za-z0-9_\-]+)/i', $normalized, $tm)) {
+        if (preg_match('/Transaction ID\s*:\s*([A-Za-z0-9_\-]{6,64})/i', $normalized, $tm)) {
             $txnId = trim($tm[1]);
         }
 
@@ -280,20 +332,35 @@ final class MinorUpiParser
             $utr = trim($um[1]);
         }
 
+        // Strict requirement: reject any credit email lacking both UTR and Transaction ID
+        if (($utr === null || $utr === '') && ($txnId === null || $txnId === '')) {
+            return ['ok' => false, 'reason' => 'missing UTR and Transaction ID', 'credit' => null];
+        }
+
         $dateStr = null;
         if (preg_match('/\bDate\s*:\s*([^\n]+)/i', $normalized, $dm)) {
             $dateStr = trim($dm[1]);
         }
 
         return [
-            'amount_paise' => $amountPaise,
-            'amount_str'   => mu_paise_to_inr($amountPaise),
-            'sender_name'  => substr($senderName, 0, 120),
-            'txn_id'       => $txnId ?? ('TXN_' . strtoupper(bin2hex(random_bytes(5)))),
-            'utr'          => $utr,
-            'date_str'     => $dateStr,
-            'snippet'      => substr(preg_replace('/\s+/', ' ', $normalized) ?? '', 0, 240),
+            'ok'     => true,
+            'reason' => 'parsed credit',
+            'credit' => [
+                'amount_paise' => $amountPaise,
+                'amount_str'   => mu_paise_to_inr($amountPaise),
+                'sender_name'  => substr($senderName, 0, 120),
+                'txn_id'       => $txnId ?? '',
+                'utr'          => $utr ?? '',
+                'date_str'     => $dateStr,
+                'snippet'      => substr(preg_replace('/\s+/', ' ', $normalized) ?? '', 0, 240),
+            ],
         ];
+    }
+
+    public static function parseFamAppCredit(string $bodyText): ?array
+    {
+        $res = self::parseFamAppCreditDetailed($bodyText);
+        return $res['ok'] ? $res['credit'] : null;
     }
 
     /**
